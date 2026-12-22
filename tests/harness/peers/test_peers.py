@@ -1263,9 +1263,11 @@ class TestPeers:
 
     async def test_unloading_mid_run_releases_the_inbox_before_the_run_ends(self) -> None:
         inbox = LocalPeerInbox()
-        peers = Peers(InMemoryPeerNetwork(), inbox=inbox, defer_loading=True, description='Message other sessions.')
+        peers = Peers[None](
+            InMemoryPeerNetwork(), inbox=inbox, defer_loading=True, description='Message other sessions.'
+        )
         held: list[bool] = []
-        calls = [('load_capability', {'id': 'peers'}), ('stop_messaging', {})]
+        calls: list[tuple[str, dict[str, str]]] = [('load_capability', {'id': 'peers'}), ('stop_messaging', {})]
 
         async def stream(
             messages: list[ModelMessage], info: AgentInfo
@@ -1278,7 +1280,9 @@ class TestPeers:
             else:
                 yield 'done'
 
-        agent = Agent(FunctionModel(stream_function=stream), name='receiver', capabilities=[peers])
+        agent = Agent(
+            FunctionModel(stream_function=stream), name='receiver', deps_type=type(None), capabilities=[peers]
+        )
 
         @agent.tool
         def stop_messaging(ctx: RunContext[None]) -> str:

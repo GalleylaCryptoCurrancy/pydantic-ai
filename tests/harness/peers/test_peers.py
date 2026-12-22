@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import json
 import re
 import weakref
 from collections.abc import AsyncIterator, Sequence
@@ -1259,6 +1260,34 @@ class TestPeers:
         assert (await agent.run('work')).output == 'done'
         assert inbox.calls == ['take', 'take', 'release']
         assert not inbox.running
+
+    async def test_unloading_mid_run_releases_the_inbox_before_the_run_ends(self) -> None:
+        inbox = LocalPeerInbox()
+        peers = Peers(InMemoryPeerNetwork(), inbox=inbox, defer_loading=True, description='Message other sessions.')
+        held: list[bool] = []
+        calls = [('load_capability', {'id': 'peers'}), ('stop_messaging', {})]
+
+        async def stream(
+            messages: list[ModelMessage], info: AgentInfo
+        ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+            held.append(inbox.running)
+            attempt = sum(isinstance(part, ToolCallPart) for message in messages for part in message.parts)
+            if attempt < len(calls):
+                name, args = calls[attempt]
+                yield {0: DeltaToolCall(name=name, json_args=json.dumps(args), tool_call_id=f'call-{attempt}')}
+            else:
+                yield 'done'
+
+        agent = Agent(FunctionModel(stream_function=stream), name='receiver', capabilities=[peers])
+
+        @agent.tool
+        def stop_messaging(ctx: RunContext[None]) -> str:
+            ctx.unload_capability('peers')
+            return 'unloaded'
+
+        assert (await agent.run('work')).output == 'done'
+        # Taken at the request after the load, released at the request after the unload.
+        assert held == [False, True, False]
 
     async def test_network_address_and_handle_errors(self) -> None:
         network = InMemoryPeerNetwork()

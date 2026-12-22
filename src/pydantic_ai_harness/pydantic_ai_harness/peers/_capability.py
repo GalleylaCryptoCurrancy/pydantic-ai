@@ -7,7 +7,7 @@ from dataclasses import KW_ONLY, dataclass, field, replace
 from typing import TYPE_CHECKING, Self, overload
 from weakref import ReferenceType, WeakKeyDictionary, ref
 
-from pydantic_ai.capabilities import AbstractCapability, WrapRunHandler, on_event
+from pydantic_ai.capabilities import AbstractCapability, on_event
 from pydantic_ai.exceptions import ModelRetry, UserError
 from pydantic_ai.messages import EnqueuedMessagesEvent, ModelResponse
 from pydantic_ai.tools import AgentDepsT, RunContext
@@ -19,7 +19,6 @@ from pydantic_ai_harness.peers._network import InMemoryPeerNetwork
 from pydantic_ai_harness.peers._types import MAX_MESSAGE_BYTES, PeerConnection, PeerInbox, PeerInfo
 
 if TYPE_CHECKING:
-    from pydantic_ai import AgentRunResult
     from pydantic_ai._instructions import AgentInstructions
     from pydantic_ai.agent import AbstractAgent
     from pydantic_ai.durable_exec import DurabilityEngineSpec
@@ -174,13 +173,12 @@ class Peers(AbstractCapability[AgentDepsT]):
         assert not isinstance(network, InMemoryPeerNetwork), '`for_agent` replaces the network with a connection'
         return _PeerTools(self, network)
 
-    async def wrap_run(self, ctx: RunContext[AgentDepsT], *, handler: WrapRunHandler) -> AgentRunResult[object]:
-        try:
-            return await handler()
-        finally:
-            if self._reading and self.inbox is not None:
-                assert ctx.run_id is not None
-                await self.inbox.release(ctx.run_id)
+    async def on_deactivate(self, ctx: RunContext[AgentDepsT]) -> None:
+        """Release the inbox this run took, also for a copy loaded mid-run, so the next run can read it."""
+        if self._reading and self.inbox is not None:
+            assert ctx.run_id is not None
+            self._reading = False
+            await self.inbox.release(ctx.run_id)
 
     async def before_model_request(
         self, ctx: RunContext[AgentDepsT], request_context: ModelRequestContext

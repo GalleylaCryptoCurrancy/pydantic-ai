@@ -1238,6 +1238,28 @@ class TestPeers:
         assert inbox.calls == ['take', 'acknowledge first', 'take', 'release']
         await LocalPeerInbox().acknowledge('missing')
 
+    async def test_a_copy_loaded_mid_run_releases_the_inbox_when_the_run_ends(self) -> None:
+        # It misses `before_run` and `wrap_run`, but takes the inbox at the request after the load.
+        class RecordingInbox(LocalPeerInbox):
+            def __init__(self) -> None:
+                super().__init__()
+                self.calls: list[str] = []
+
+            async def take(self, run_id: str) -> list[PeerMessage]:
+                self.calls.append('take')
+                return await super().take(run_id)
+
+            async def release(self, run_id: str) -> None:
+                self.calls.append('release')
+                await super().release(run_id)
+
+        inbox = RecordingInbox()
+        peers = Peers(InMemoryPeerNetwork(), inbox=inbox, defer_loading=True, description='Message other sessions.')
+        agent = Agent(tool_model('load_capability', {'id': 'peers'}), name='receiver', capabilities=[peers])
+        assert (await agent.run('work')).output == 'done'
+        assert inbox.calls == ['take', 'take', 'release']
+        assert not inbox.running
+
     async def test_network_address_and_handle_errors(self) -> None:
         network = InMemoryPeerNetwork()
         sender = network.join(handle='a')
